@@ -13,7 +13,7 @@ const robotFields = (r) => r && {
 
 /**
  * task: { id, direction? }. startT: caller-clock time of Start Test. commandsAvailable: whether
- * operator commands will be reported (simulator: yes). meta: free-form context stored in the record.
+ * glove commands will be reported by the robot. meta: free-form context stored in the record.
  */
 export function createRunRecorder({ task, startT, commandsAvailable = true, meta = {} }) {
   const frames = [], packets = [], commands = commandsAvailable ? [] : null;
@@ -25,9 +25,10 @@ export function createRunRecorder({ task, startT, commandsAvailable = true, meta
     task,
     elapsed: (now) => now - startT,
     /** operatorActive: operator input is driving the robot right now (true/false), or undefined if unknown. */
-    addFrame(t, robot, medicine, operatorActive) {
-      const f = { t: rel(t), robot: robotFields(robot), medicine: medicine ? { onRobot: medicine.onRobot } : null };
+    addFrame(t, robot, operatorActive) {
+      const f = { t: rel(t), robot: robotFields(robot) };
       if (typeof operatorActive === 'boolean') f.operator = operatorActive;
+      if (f.t < 0) return; // captured before Start test, only analysed after it
       if (frames.length && f.t <= frames.at(-1).t) return; // keep time strictly increasing
       frames.push(f);
       if (f.robot) {

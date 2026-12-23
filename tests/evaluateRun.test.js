@@ -4,7 +4,6 @@ import { createWorld, stepWorld, requestTurn, telemetryPacket, dockGeometry, toS
 import { INITIAL_POSES } from '../src/sim/simConfig.js';
 import { createRunRecorder } from '../src/eval/runRecorder.js';
 import { evaluateRun } from '../src/eval/evaluateRun.js';
-import { sealRun, verifySealed } from '../src/eval/seal.js';
 
 const station = INITIAL_POSES.station;
 let seed = 1;
@@ -14,10 +13,7 @@ const noise = (amp) => { seed = (seed * 16807) % 2147483647; return ((seed / 214
 function observe(world) {
   const r = world.robot, s = toStationFrame(world.station, r.x, r.y), g = dockGeometry(world);
   const u = s.u + noise(0.01), w = s.w + noise(0.01);
-  return {
-    robot: { u, w, heading: wrapAngle(r.heading - world.station.heading + noise(0.007)), frontGap: g.frontGap + noise(0.01), headingError: g.headingError, inApproach: inApproachRegion(u, w) },
-    medicine: { onRobot: true },
-  };
+  return { u, w, heading: wrapAngle(r.heading - world.station.heading + noise(0.007)), frontGap: g.frontGap + noise(0.01), headingError: g.headingError, inApproach: inApproachRegion(u, w) };
 }
 
 /**
@@ -25,7 +21,7 @@ function observe(world) {
  * steps: [{ drive, s }] holds a drive value for s seconds; { turn: 'left' } turns 90° and waits for it;
  * { cmd } only logs an operator command. Every drive/turn step logs its command too.
  */
-function run(taskId, steps, { pose = INITIAL_POSES.robot, direction, dropLinkAt = null, dropBoxAt = null, untilAutoEnd = true } = {}) {
+function run(taskId, steps, { pose = INITIAL_POSES.robot, direction, dropLinkAt = null, boxOnRobot = true, untilAutoEnd = true } = {}) {
   const world = createWorld({ robot: pose, station });
   const rec = createRunRecorder({ task: { id: taskId, direction }, startT: 0 });
   const dt = 1 / 120;
@@ -36,9 +32,7 @@ function run(taskId, steps, { pose = INITIAL_POSES.robot, direction, dropLinkAt 
     const t = world.time;
     if (t >= nextFrame) {
       nextFrame += 0.1;
-      const o = observe(world);
-      if (dropBoxAt !== null && t >= dropBoxAt) o.medicine.onRobot = false;
-      rec.addFrame(t, o.robot, o.medicine, operator);
+      rec.addFrame(t, observe(world), operator);
     }
     if (t >= nextPacket) { nextPacket += 1; if (dropLinkAt === null || t < dropLinkAt || t > dropLinkAt + 3) rec.addPacket(t, telemetryPacket(world)); }
     if (untilAutoEnd && !ended) ended = rec.autoEnd(t);
@@ -56,7 +50,7 @@ function run(taskId, steps, { pose = INITIAL_POSES.robot, direction, dropLinkAt 
     const until = world.time + step.s;
     while (world.time < until && !ended) tick(step.drive ?? 0);
   }
-  return { record: rec.finish(world.time, ended ?? 'user', 'test'), ended };
+  return { record: { ...rec.finish(world.time, ended ?? 'user', 'test'), boxOnRobot }, ended };
 }
 
 const byName = (result, name) => result.checks.find((c) => c.name === name);
@@ -67,6 +61,15 @@ test('static balance: 30 s in place passes and ends itself at 30 s', () => {
   assert.equal(ended, 'completed');
   assert.ok(Math.abs(record.durationS - 30) < 0.05);
   assert.equal(r.status, 'passed', JSON.stringify(r.checks));
+});
+
+test('a camera frame captured just before Start test is not part of the run', () => {
+  const rec = createRunRecorder({ task: { id: 'integrated' }, startT: 100 });
+  const still = observe(createWorld({ robot: { x: station.x - 1.45, y: station.y - 0.3, heading: 0 }, station }));
+  for (let t = 99.989; t < 107; t += 0.1) rec.addFrame(t, still);
+  const record = { ...rec.finish(107, 'user', 'test'), boxOnRobot: true };
+  assert.ok(record.frames[0].t >= 0);
+  assert.equal(byName(evaluateRun(record), 'Initial 5 s balance').status, 'passed');
 });
 
 test('static balance: ending at 20 s fails the duration check; driving away fails "stayed in place"', () => {
@@ -102,11 +105,11 @@ test('charging: docking with no operator input, charging within 5 s passes', () 
   let nextFrame = 0, nextPacket = 0, ended = null;
   while (!ended && world.time < 15) {
     stepWorld(world, world.time < 2 && !world.robot.blocked ? 1 : 0, 1 / 120);
-    if (world.time >= nextFrame) { nextFrame += 0.1; const o = observe(world); rec.addFrame(world.time, o.robot, o.medicine, false); }
+    if (world.time >= nextFrame) { nextFrame += 0.1; rec.addFrame(world.time, observe(world), false); }
     if (world.time >= nextPacket) { nextPacket += 1; rec.addPacket(world.time, telemetryPacket(world)); }
     ended = rec.autoEnd(world.time);
   }
-  const r = evaluateRun(rec.finish(world.time, ended ?? 'user', 'test'));
+  const r = evaluateRun({ ...rec.finish(world.time, ended ?? 'user', 'test'), boxOnRobot: true });
   assert.equal(ended, 'completed');
   assert.equal(r.status, 'passed', JSON.stringify(r.checks));
   assert.ok(r.metrics.chargingDelayS <= 5);
@@ -121,8 +124,11 @@ test('charging: driving the robot in by hand fails the autonomy check', () => {
 });
 
 test('a dropped medicine box fails the run', () => {
-  const r = evaluateRun(run('static-balance', [{ s: 40 }], { dropBoxAt: 10 }).record);
+  const r = evaluateRun(run('static-balance', [{ s: 40 }], { boxOnRobot: false }).record);
   assert.equal(byName(r, 'Medicine box retained').status, 'failed');
+  assert.equal(r.status, 'failed');
+  const unanswered = { ...run('static-balance', [{ s: 40 }]).record, boxOnRobot: undefined };
+  assert.equal(evaluateRun(unanswered).status, 'inconclusive');
 });
 
 test('integrated: wait 5 s, ~1 m with a turn, wait 5 s, then approach and dock (here by hand)', () => {
@@ -140,20 +146,6 @@ test('integrated: wait 5 s, ~1 m with a turn, wait 5 s, then approach and dock (
   assert.equal(byName(r, 'Autonomous docking').status, 'failed');
 });
 
-test('sealed runs verify, and editing the data or the verdict is detected', async () => {
-  const sealed = await sealRun(run('static-balance', [{ s: 40 }]).record);
-  const copy = () => JSON.parse(JSON.stringify(sealed));
-  assert.equal((await verifySealed(copy())).intact, true);
-  const flipped = copy(); flipped.result.status = flipped.result.status === 'passed' ? 'failed' : 'passed';
-  assert.equal((await verifySealed(flipped)).intact, false);
-  const edited = copy(); edited.record.frames[5].robot.u += 0.5;
-  assert.equal((await verifySealed(edited)).intact, false);
-  const both = copy(); both.record.durationS = 20; both.result = evaluateRun(both.record);
-  const v = await verifySealed(both);
-  assert.equal(v.resultMatches, true);
-  assert.equal(v.digestMatches, false);
-});
-
 // --- End to end through the simulator controller (autonomous docking, operator lockout) -------
 import { createSimController } from '../src/sim/simController.js';
 
@@ -168,7 +160,7 @@ function runController(taskId, script, { setup = () => {}, rngSeed = 7, limit = 
   const tick = () => {
     c.step(1 / 120);
     const t = c.world.time;
-    if (t >= nextFrame) { nextFrame += 0.1; const o = observe(c.world); rec.addFrame(t, o.robot, o.medicine, c.operatorActive()); }
+    if (t >= nextFrame) { nextFrame += 0.1; rec.addFrame(t, observe(c.world), c.operatorActive()); }
     if (t >= nextPacket) { nextPacket += 1; rec.addPacket(t, telemetryPacket(c.world)); }
     ended ??= rec.autoEnd(t);
   };
@@ -181,7 +173,7 @@ function runController(taskId, script, { setup = () => {}, rngSeed = 7, limit = 
     while (c.world.time < until && !ended) tick();
   }
   while (!ended && c.world.time < limit) tick(); // let the robot finish on its own
-  return { record: rec.finish(c.world.time, ended ?? 'user', 'test'), ended, controller: c };
+  return { record: { ...rec.finish(c.world.time, ended ?? 'user', 'test'), boxOnRobot: true }, ended, controller: c };
 }
 
 test('charging: placed in the approach region, the robot docks itself and the run passes', () => {

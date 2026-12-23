@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { refineCorners } from '../src/utils/cornerRefine.js';
+import { refineCorners } from '../src/vision/cornerRefine.js';
 
 /** Greyscale image of a dark quadrilateral on white, 4×4 supersampled and sRGB-encoded like a render. */
 function render(quad, width = 200, height = 200) {

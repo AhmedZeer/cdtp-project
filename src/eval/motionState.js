@@ -6,7 +6,7 @@ import { ENGINEERING } from './spec.js';
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export const MOTION_LABELS = {
-  'not-tracked': 'Not tracked', fallen: 'Fallen', recovering: 'Recovering balance',
+  'not-tracked': 'Not tracked', fallen: 'Fallen', recovering: 'Rebalancing',
   turning: 'Turning', moving: 'Moving', balancing: 'Static balance',
 };
 

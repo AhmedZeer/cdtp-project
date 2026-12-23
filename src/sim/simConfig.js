@@ -7,7 +7,6 @@ export const MARKER_FAMILY = '5x5_100';
 export const MARKERS = {
   station: { id: 0, size: 0.15 },
   robot: { id: 1, size: 0.1 }, // 12.9 cm with its white border: sets the minimum body depth
-  medicine: { id: 2, size: 0.1 },
 };
 
 export const ARENA = { width: 3.2, depth: 2.6 }; // floor rectangle centred on the origin
@@ -17,7 +16,7 @@ export const ROBOT = {
   wheelWidth: 0.03,
   // Tall and thin like a typical self-balancing robot; the top must still hold the robot marker.
   body: { depth: 0.13, width: 0.24, height: 0.3, clearance: 0.04 }, // clearance = floor to body bottom; top at 34 cm
-  medicine: { depth: 0.13, width: 0.14, height: 0.08, liftFromFloor: 0.26, gap: 0.006 }, // top flush with the body so neither marker hides the other
+  medicine: { depth: 0.13, width: 0.14, height: 0.08, liftFromFloor: 0.26, gap: 0.006 }, // top flush with the body so it never hides the robot marker
   maxSpeed: 0.35, // m/s
   accel: 0.8, // m/s^2
   brake: 1.4, // m/s^2
@@ -48,7 +47,6 @@ export const STATION = {
 export const MARKER_MOUNTS = {
   station: { height: STATION.tower.height + 0.001, forward: -STATION.depth / 2 + STATION.tower.depth / 2 },
   robot: { height: ROBOT.body.clearance + ROBOT.body.height + 0.001, forward: 0 },
-  medicine: { height: ROBOT.medicine.liftFromFloor + ROBOT.medicine.height + 0.001, forward: ROBOT.body.depth / 2 + ROBOT.medicine.gap + ROBOT.medicine.depth / 2 },
 };
 
 export const BATTERY = { full: 12.6, empty: 10.8, start: 12.1, drainPerMetre: 0.02, idleDrainPerSec: 0.0005, chargePerSec: 0.01 };

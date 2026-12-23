@@ -23,7 +23,6 @@ export const ENGINEERING = {
   minTurnLegM: 0.5, // minimum travel before a stop can count as the delivery point
   fallenTiltDeg: 45, // |tilt| at or beyond this means the robot fell
   recoveringTiltDeg: 5, // |tilt| at or beyond this while not driving = rebalancing
-  boxLossS: 0.5, // box seen off the robot for this long = dropped
   maxTrackingGapS: 1, // longer camera dropouts make required observations unavailable
   dock: { frontGapM: 0.04, lateralM: 0.05, headingDeg: 10, holdS: 0.5 }, // camera-side docking test (sim dock: 3 cm / 5 cm / 10°)
   timeLimitS: 180, // cap for tasks the document does not time-limit

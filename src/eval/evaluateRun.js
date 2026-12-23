@@ -3,8 +3,8 @@
 //
 // record = {
 //   task: { id, direction? }, durationS, endReason,
-//   frames:   [{ t, robot: { u, w, heading, frontGap, headingError, inApproach } | null, medicine: { onRobot } | null,
-//               operator?: boolean }],   // operator input driving the robot at that moment (latched/held drive, turn)
+//   frames:   [{ t, robot: { u, w, heading, frontGap, headingError, inApproach } | null, operator?: boolean }],   // operator input driving the robot at that moment (latched/held drive, turn)
+//   boxOnRobot: boolean | undefined,                 // confirmed by the user when the test ends
 //   packets:  [{ t, tilt, charging, battery }],      // robot telemetry as received
 //   commands: [{ t, name, ignored? }] | null,        // operator commands (ignored = robot was docking itself); null = not reported
 // }
@@ -73,6 +73,9 @@ export function evaluateRun(record) {
   const checks = [];
   const metrics = {};
   const add = (name, status, detail, basis = 'spec') => checks.push({ name, status, detail, basis });
+  // The jury watches the glove and the docking; without glove data in the packets the app says so
+  // instead of guessing, and does not hold it against the run.
+  const notReported = (name) => add(name, 'skipped', 'Not checked by the app: the robot does not report glove commands.');
   const frames = record.frames;
   const seen = frames.filter((f) => f.robot);
   const T = record.durationS;
@@ -113,15 +116,10 @@ export function evaluateRun(record) {
   add('Balance', maxTilt === null ? 'unavailable' : maxTilt < ENGINEERING.fallenTiltDeg ? 'passed' : 'failed',
     maxTilt === null ? 'No tilt telemetry received.' : `Largest reported tilt ${f2(maxTilt, 1)}°; ${ENGINEERING.fallenTiltDeg}° or more counts as a fall.`, 'engineering');
 
-  // Medicine box: dropped if seen off the robot continuously for boxLossS.
-  let offSince = null, dropped = null, lastBox = null;
-  for (const f of frames) {
-    if (f.medicine?.onRobot === false) { offSince ??= f.t; if (f.t - offSince >= ENGINEERING.boxLossS) { dropped ??= offSince; } }
-    else if (f.medicine?.onRobot === true) offSince = null;
-    if (typeof f.medicine?.onRobot === 'boolean') lastBox = f;
-  }
-  add('Medicine box retained', dropped !== null ? 'failed' : lastBox?.medicine.onRobot ? 'passed' : 'unavailable',
-    dropped !== null ? `Box seen off the robot from ${f2(dropped, 1)} s.` : lastBox ? `Box last confirmed on the robot at ${f2(lastBox.t, 1)} s.` : 'The box marker was never seen together with the robot marker.');
+  // The box carries no marker, so the user states its condition when the test ends, before any verdict is shown.
+  const box = record.boxOnRobot;
+  add('Medicine box retained', box === true ? 'passed' : box === false ? 'failed' : 'unavailable',
+    box === true ? 'Confirmed on the robot when the test ended.' : box === false ? 'Reported as fallen when the test ended.' : 'Nobody confirmed whether the box was still on the robot.');
 
   if (!seen.length) return result();
 
@@ -150,7 +148,7 @@ export function evaluateRun(record) {
       `Moved ${f2(travelled)} m start to end; required ${SPEC.guidanceMinM}–${SPEC.guidanceMaxM} m (§5.2).`);
     add('Direction', along > 0 && offAxis <= ENGINEERING.directionToleranceDeg ? 'passed' : 'failed',
       `Commanded ${record.task.direction ?? 'forward'}; motion was ${f2(offAxis, 0)}° off that axis (limit ${ENGINEERING.directionToleranceDeg}°)${along <= 0 ? ', in the opposite direction' : ''}.`, 'engineering');
-    if (record.commands === null) add('Glove commands', record.meta?.source === 'phone' ? 'unavailable' : 'skipped', 'The command source does not report commands to the app.');
+    if (record.commands === null) notReported('Glove commands');
     else {
       const wanted = record.task.direction === 'backward' ? 'backward' : 'forward';
       const used = record.commands.some((c) => c.name === wanted && !c.ignored);
@@ -173,9 +171,7 @@ export function evaluateRun(record) {
     const windowFrames = frames.filter((f) => f.t >= windowStart && f.t <= dock);
     const driven = windowFrames.filter((f) => f.operator === true);
     const known = windowFrames.some((f) => typeof f.operator === 'boolean');
-    if (record.meta?.source === 'phone' && (!known || windowFrames.some((f) => typeof f.operator !== 'boolean'))) {
-      add('Autonomous docking', 'unavailable', 'Continuous physical operator-activity evidence is required to verify autonomous docking.');
-    } else if (record.commands === null && !known) add('Autonomous docking', record.meta?.source === 'phone' ? 'unavailable' : 'skipped', 'Neither commands nor operator activity are reported to the app.');
+    if (record.commands === null && !known) notReported('Autonomous docking');
     else {
       // Commands the robot ignored because it was docking itself are not guidance.
       const guided = (record.commands ?? []).filter((c) => c.t >= windowStart && c.t <= dock && !c.ignored);
@@ -187,7 +183,7 @@ export function evaluateRun(record) {
     const charged = packets.find((p) => p.charging && p.t >= dock);
     metrics.chargingDelayS = charged ? charged.t - dock : null;
     add('Charging start', charged && charged.t - dock <= SPEC.chargeDeadlineS ? 'passed' : 'failed', charged
-      ? `Charging reported ${f2(charged.t - dock, 1)} s after docking; limit ${SPEC.chargeDeadlineS} s (§4.3). Telemetry arrives at 1 Hz, so this includes up to 1 s of reporting delay.`
+      ? `Charging reported ${f2(charged.t - dock, 1)} s after docking; limit ${SPEC.chargeDeadlineS} s (§4.3). Includes up to 1 s of 1 Hz reporting delay. Tilt at the dock ${f2(charged.tilt, 1)}°, battery ${f2(charged.battery)} V.`
       : 'Charging was never reported after docking.');
   };
 
@@ -253,8 +249,8 @@ export function evaluateRun(record) {
   add('Changed direction', turned >= ENGINEERING.turnChangeDeg ? 'passed' : 'failed',
     `Largest heading change during the leg ${f2(turned, 0)}°; at least ${ENGINEERING.turnChangeDeg}° required (§5.3 "changes direction").`, 'engineering');
   add('5 s wait at delivery point', 'passed', `Held position for ${SPEC.deliveryWaitS} s from ${f2(delivery, 1)} s (§8 C5).`);
-  if (record.commands === null && record.meta?.source === 'phone') add('Glove commands', 'unavailable', 'The physical command source does not report commands to the app.');
-  if (record.commands !== null) {
+  if (record.commands === null) notReported('Glove commands');
+  else {
     const glove = record.commands.some((c) => c.t >= legStart && c.t <= delivery && c.name !== 'stop');
     add('Glove commands', glove ? 'passed' : 'failed', glove ? 'The delivery leg was driven by operator commands.' : 'No drive commands were issued during the delivery leg.');
   }

@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPresetCamera, presetIntrinsics, projectWorldPoint, upInCamera } from '../src/sim/cameraRig.js';
-import { MARKERS, MARKER_MOUNTS, INITIAL_POSES, CAMERA_PRESETS } from '../src/sim/simConfig.js';
+import { createPresetCamera, presetIntrinsics, projectWorldPoint, upInCamera, CAMERA_PRESETS } from './helpers/camera.js';
+import { MARKERS, MARKER_MOUNTS, INITIAL_POSES } from '../src/sim/simConfig.js';
 import { toStationFrame } from '../src/sim/world.js';
-import { calibrateFromMarker, measureMarker, focalFromHomography, homography, markerCornerModel, applyHomography } from '../src/utils/cameraCalibration.js';
+import { calibrateFromMarker, measureMarker, focalFromHomography, homography, markerCornerModel, applyHomography } from '../src/vision/cameraCalibration.js';
 
 const station = INITIAL_POSES.station;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -35,17 +35,17 @@ test('homography reproduces its own correspondences', () => {
 });
 
 for (const preset of Object.keys(CAMERA_PRESETS)) {
-  test(`${preset}: robot and medicine positions recovered to within 2 cm / 2° from the station marker`, () => {
+  test(`${preset}: robot position recovered to within 2 cm / 2° from the station marker`, () => {
     const camera = createPresetCamera(preset), K = presetIntrinsics(preset);
     const cal = calibrateFromMarker(markerPixels(camera, 'station', station.x, station.y, station.heading, jitter(1, 0.3)),
       { markerSize: MARKERS.station.size, markerHeight: MARKER_MOUNTS.station.height, K, upInCamera: upInCamera(camera) });
     assert.ok(cal.ok, cal.reason);
     assert.ok(cal.reprojectionPx < 1, `reprojection ${cal.reprojectionPx}`);
     const cam = CAMERA_PRESETS[preset].position;
-    assert.ok(Math.abs(cal.cameraHeight - cam[1]) < 0.05, `camera height ${cal.cameraHeight} vs ${cam[1]}`);
+    assert.ok(Math.abs(cal.cameraHeight - cam[2]) < 0.05, `camera height ${cal.cameraHeight} vs ${cam[2]}`);
     const poses = [[-0.9, -0.3, 0], [0.2, 0.4, Math.PI / 2], [0.5, 0.55, Math.PI], [-0.4, 0.6, -2.3], [0.9, -0.8, 0.7]];
     poses.forEach(([x, y, h], k) => {
-      for (const role of ['robot', 'medicine']) {
+      for (const role of ['robot']) {
         const m = measureMarker(cal, markerPixels(camera, role, x, y, h, jitter(k + 2, 0.5)), MARKER_MOUNTS[role]);
         const t = truthInF(x, y, h);
         const err = Math.hypot(m.x - t.x, m.y - t.y);

@@ -1,25 +1,11 @@
-/* src/index.css */
 @import "tailwindcss";
 
 body {
-  margin: 0;
-  background-color: #0f172a;
-  color: #f8fafc;
-  overflow-x: hidden;
-  user-select: none;
+  background: #f1f5f9;
+  color: #0f172a;
 }
 
-html,
-body,
-#root {
-  min-height: 100%;
-}
-
-.mobile-safe-top {
-  top: max(0.75rem, env(safe-area-inset-top));
-  left: max(0.75rem, env(safe-area-inset-left));
-}
-
-.mobile-safe-bottom {
-  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+:focus-visible {
+  outline: 3px solid #f59e0b;
+  outline-offset: 2px;
 }
