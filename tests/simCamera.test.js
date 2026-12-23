@@ -57,3 +57,21 @@ test('drawn camera image → detection → calibration → metres agrees with th
     assert.ok(Math.abs(wrapAngle(robot.heading - (heading - station.heading))) < 0.04);
   }
 });
+
+test('a hand-held phone looking straight down at the markers is measured from its pixels', () => {
+  const setup = defaultSetup(), station = INITIAL_POSES.station; // focal length unknown, as on a real phone
+  const detector = createMarkerDetector(setup.family, { minPerimeterFraction: 0.03, refine: true });
+  const calibrator = createStationCalibrator({ id: setup.ids.station, size: setup.stationSize, height: setup.mounts.station.height });
+  const settings = { getIntrinsics: () => intrinsics(SIM_CAMERA.width, SIM_CAMERA.height, setup.focalPx), getUp: () => null, estimateFocal: true };
+  const see = (x, i) => {
+    const image = createRaster(SIM_CAMERA.width, SIM_CAMERA.height);
+    image.translate(9 * Math.sin(i * 1.3), 7 * Math.cos(i * 0.9)); // shaking hand
+    drawSimCamera(image, { station, charging: false, robot: { x, y: -0.3, heading: 0 }, box: { x: x + 0.2, y: -0.3, heading: 0 } });
+    return detector.detect(image);
+  };
+  for (let i = 0; i < 10; i++) calibrator.push(see(-0.9, i), settings);
+  assert.equal(calibrator.status.state, 'ready', calibrator.status.reason);
+  const at = (x) => metricScene(calibrator.status.cal, see(x, 0), setupGeometry(setup)).robot, a = at(-0.9), b = at(0.1);
+  const moved = Math.hypot(a.u - b.u, a.w - b.w);
+  assert.ok(Math.abs(moved - 1) < 0.05, `measured ${moved.toFixed(3)} m`);
+});

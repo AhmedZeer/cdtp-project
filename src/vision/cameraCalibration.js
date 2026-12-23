@@ -76,31 +76,6 @@ export function applyHomography(H, p) {
   return { x: (H[0][0] * p.x + H[0][1] * p.y + H[0][2]) / w, y: (H[1][0] * p.x + H[1][1] * p.y + H[1][2]) / w };
 }
 
-/**
- * Focal length (pixels) from a single plane homography, assuming square pixels, no skew and the
- * principal point at (cx, cy); `extent` is the marker side in the homography's source units. Uses the two rotation constraints (r1 ⟂ r2, |r1| = |r2|). It is only
- * well-conditioned when the marker is seen at an angle; a marker facing the camera (overhead view)
- * carries no focal-length information, which is reported instead of a guess.
- */
-export function focalFromHomography(H, cx, cy, extent) {
-  const T = [[1, 0, -cx], [0, 1, -cy], [0, 0, 1]];
-  const G = mul3(T, H);
-  const [a1, b1, c1] = col(G, 0), [a2, b2, c2] = col(G, 1);
-  // Foreshortening across the marker: the perspective term's size at the marker edge (0 = fronto-parallel).
-  const perspective = (Math.hypot(c1, c2) * extent) / 2 / Math.abs(G[2][2]);
-  const estimates = [];
-  const den1 = c1 * c2;
-  if (Math.abs(den1) > 1e-12) estimates.push(-(a1 * a2 + b1 * b2) / den1);
-  const den2 = c1 * c1 - c2 * c2;
-  if (Math.abs(den2) > 1e-12) estimates.push((a2 * a2 + b2 * b2 - a1 * a1 - b1 * b1) / den2);
-  // Weight each constraint by how strongly it depends on f; drop non-physical (negative) ones.
-  const weights = [Math.abs(den1), Math.abs(den2)];
-  const valid = estimates.map((f2, i) => ({ f2, w: weights[i] })).filter((e) => e.f2 > 0);
-  if (!valid.length || perspective < 0.01) return { ok: false, reason: 'The station marker faces the camera too squarely to estimate focal length; tilt the phone or use known intrinsics.' };
-  const f2 = valid.reduce((s, e) => s + e.f2 * e.w, 0) / valid.reduce((s, e) => s + e.w, 0);
-  return { ok: true, f: Math.sqrt(f2), perspective };
-}
-
 /** Rotation R (rows) and translation t mapping marker-plane points (X, Y, 0) to camera coordinates. */
 export function poseFromHomography(H, K) {
   const kinv = (v) => [(v[0] - K.cx * v[2]) / K.fx, (v[1] - K.cy * v[2]) / K.fy, v[2]];
@@ -218,13 +193,13 @@ export function refinePoseWithGravity(model, pixels, K, initial, upInCamera, ite
 export function calibrateFromMarker(corners, { markerSize, markerHeight, K, upInCamera = null }) {
   const model = markerCornerModel(markerSize);
   const H = homography(model, corners);
-  if (!H) return { ok: false, reason: 'Station marker corners are degenerate.' };
+  if (!H) return { ok: false, reason: 'The station marker is seen too much from the side. Raise the phone.' };
   const initial = refinePose(model, corners, K, poseFromHomography(H, K));
   const { R, t } = upInCamera ? refinePoseWithGravity(model, corners, K, initial, upInCamera) : initial;
   // Camera centre in F: C = −Rᵀt, lifted by the marker height.
   const c = scale(mulT(R, t), -1);
   const centre = [c[0], c[1], c[2] + markerHeight];
-  if (centre[2] <= markerHeight) return { ok: false, reason: 'Solved camera is below the station marker; corner order or detection is wrong.' };
+  if (centre[2] <= markerHeight) return { ok: false, reason: 'The station marker does not look flat. Lay it flat, facing up.' };
   const cal = { ok: true, K, R, t, markerHeight, centre };
   const reprojection = model.reduce((s, p, i) => {
     const q = projectFloorPoint(cal, [p.x, p.y, markerHeight]);
@@ -238,6 +213,26 @@ export function calibrateFromMarker(corners, { markerSize, markerHeight, K, upIn
     cameraDistance: Math.hypot(centre[0], centre[1]),
     depressionDeg: (Math.asin(Math.max(-1, Math.min(1, -optical[2]))) * 180) / Math.PI, // 90° = looking straight down
   };
+}
+
+/**
+ * Same, with an unknown focal length. A marker seen at an angle reveals it; one seen squarely does
+ * not, but then it hardly affects distances either. So the marker's evidence is weighed against
+ * `typicalFocal`, which decides only as far as the marker cannot.
+ */
+export function calibrateUnknownFocal(corners, options, typicalFocal) {
+  const CORNER_PX = 0.1, SPREAD = 0.2; // expected corner error after averaging; spread of real phones around the typical value (log)
+  const at = (offset) => {
+    const f = typicalFocal * Math.exp(offset);
+    const cal = calibrateFromMarker(corners, { ...options, K: { ...options.K, fx: f, fy: f } });
+    return { offset, cal, cost: cal.ok ? 4 * (cal.reprojectionPx / CORNER_PX) ** 2 + (offset / SPREAD) ** 2 : Infinity };
+  };
+  let step = 0.16, best = [-4, -3, -2, -1, 0, 1, 2, 3, 4].map((k) => at(k * step)).reduce((a, b) => (b.cost < a.cost ? b : a));
+  while (step > 0.004) {
+    step /= 2;
+    best = [at(best.offset - step), at(best.offset + step)].reduce((a, b) => (b.cost < a.cost ? b : a), best);
+  }
+  return best.cal;
 }
 
 /** F-frame point [X, Y, Z] to pixels. */

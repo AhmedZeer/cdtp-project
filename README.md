@@ -41,8 +41,9 @@ device's camera*. Simulated runs are marked as simulated in their signed record.
 ## A test
 
 1. **Connect:** wait for robot data and confirm.
-2. **Place phone:** start the camera and fix the phone where it sees the station and the robot's
-   path. It measures the scene from the station marker in about a second.
+2. **Place phone:** start the camera and point it at the station and the robot's path. It measures the
+   scene from the station marker in about a second and follows the phone if you move it. Before
+   starting a test, rest the phone on something: it must stay in one place until the test ends.
 3. **Test:** choose a task and start. It ends when the task is complete, or when you end it.
 4. **Result:** each check with its measured value.
 

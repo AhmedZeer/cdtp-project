@@ -60,7 +60,7 @@ export default function App() {
   }), []);
   const camera = drawn ? simulatedCamera : device.camera;
   const vision = useVision({
-    camera, setup, tiltRef,
+    camera, setup, tiltRef, locked: run.progress !== null,
     onFrame: (t, metric) => run.addFrame(t, metric, latestPacket.current?.operatorActive),
     onInvalid: (reason) => run.end(reason),
   });
@@ -68,7 +68,8 @@ export default function App() {
   const running = run.progress !== null;
   const calibrated = vision.calibration.state === 'ready';
   const step = run.outcome ? 'result' : running ? 'test' : !confirmed ? 'connect' : !calibrated ? 'place' : 'test';
-  const blocker = !robot.live ? 'The robot is not sending data.' : !vision.metric?.robot ? 'The robot marker is not visible.' : '';
+  const blocker = !robot.live ? 'The robot is not sending data.' : !vision.metric?.robot ? 'The robot marker is not visible.'
+    : !vision.calibration.steady ? 'Rest the phone on something. It must stay in one place during a test.' : '';
 
   const changeSource = (next) => {
     device.stop();

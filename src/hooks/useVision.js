@@ -12,13 +12,13 @@ const NOTHING = { size: null, markers: [], ms: null, metric: null, motion: { sta
  * Marker detection, calibration and motion, on this device.
  * camera: null, or { element, mark(), up() } where element is a <video> or <canvas>, mark() changes
  * whenever there is a new image, and up() is the tilt-sensor reading or null.
- * onFrame(t, metric) runs for every analysed image; onInvalid(reason) when measurements before and
+ * locked: a test is running, so the phone must not move. onFrame(t, metric) runs for every analysed image; onInvalid(reason) when measurements before and
  * after a change can no longer be compared.
  */
-export function useVision({ camera, setup, tiltRef, onFrame, onInvalid }) {
+export function useVision({ camera, setup, tiltRef, locked, onFrame, onInvalid }) {
   const [vision, setVision] = useState(NOTHING);
-  const handlers = useRef({ onFrame, onInvalid });
-  useEffect(() => { handlers.current = { onFrame, onInvalid }; });
+  const handlers = useRef({ locked, onFrame, onInvalid });
+  useEffect(() => { handlers.current = { locked, onFrame, onInvalid }; });
   const resetRef = useRef(() => {});
 
   useEffect(() => {
@@ -44,7 +44,9 @@ export function useVision({ camera, setup, tiltRef, onFrame, onInvalid }) {
       lastResultAt = nowS();
       cleared = false;
       const { width, height } = grab;
-      const calibration = calibrator.push(data.markers, { getIntrinsics: () => intrinsics(width, height, setup.focalPx), getUp: camera.up, estimateFocal: setup.estimateFocal });
+      const before = calibrator.status.cal;
+      const calibration = calibrator.push(data.markers, { getIntrinsics: () => intrinsics(width, height, setup.focalPx), getUp: camera.up, estimateFocal: setup.estimateFocal, locked: handlers.current.locked });
+      if (calibration.cal !== before) motion = createMotionEstimator(); // the phone moved, not the robot
       if (calibration.state === 'moved') handlers.current.onInvalid('camera-moved');
       const metric = calibration.state === 'ready' ? metricScene(calibration.cal, data.markers, geometry) : null;
       if (metric) handlers.current.onFrame(data.t, metric);

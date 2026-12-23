@@ -42,15 +42,13 @@ function Connect({ robot, simulated, onConfirm }) {
 }
 
 function Place({ vision, cameraStarted }) {
-  const { state, progress, reason } = vision.calibration;
+  const { state, progress, sweeping, reason } = vision.calibration;
   return <>
     <p className="mb-1 font-semibold">
-      {!cameraStarted ? 'Start the camera.' : state === 'collecting' ? `Hold still, measuring… ${Math.round(progress * 100)}%`
-        : state === 'moved' ? 'The phone or the station has moved.' : state === 'failed' ? 'Could not measure the scene.' : 'Looking for the station marker…'}
+      {!cameraStarted ? 'Start the camera.' : state === 'collecting' ? (sweeping ? 'Moving too fast to measure.' : `Measuring… ${Math.round(progress * 100)}%`) : state === 'failed' ? 'Could not measure the scene.' : 'Looking for the station marker…'}
     </p>
-    <p className="text-sm text-slate-600">{state === 'failed' ? reason : 'Fix the phone in place so that the station and the whole path of the robot are visible.'}</p>
+    <p className="text-sm text-slate-600">{state === 'failed' ? reason : 'Point the camera at the station and the whole path of the robot. For a test, rest the phone on something.'}</p>
     {vision.error && <p role="alert" className="mt-2 text-sm text-red-700">{vision.error}</p>}
-    {state === 'moved' && <Button tone="primary" className="mt-3 w-full" onClick={vision.recalibrate}>Measure again</Button>}
   </>;
 }
 

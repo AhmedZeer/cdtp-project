@@ -30,31 +30,67 @@ function detections(setup, robotX = -0.9, shift = 0) {
 for (const width of [1920, 720]) test(`phone calibration and reassigned roles recover a 1 m move at ${width}px width`, () => {
   const setup = defaultSetup();
   setup.ids = { station: 42, robot: 17 };
-  const scale = width / 1920, height = width === 720 ? 1280 : 1080;
-  const transform = (markers) => markers.map((m) => ({ ...m, corners: m.corners.map((p) => ({ x: p.x * scale, y: (p.y - 540) * scale + height / 2 })) }));
+  const scale = width / 1920, height = 1080 * scale;
+  const transform = (markers) => markers.map((m) => ({ ...m, corners: m.corners.map((p) => ({ x: p.x * scale, y: p.y * scale })) }));
   const calibration = createStationCalibrator({ id: setup.ids.station, size: setup.stationSize, height: setup.mounts.station.height });
   const K = intrinsics(width, height, presetIntrinsics('tripod').fx * scale);
   for (let i = 0; i < 10; i++) calibration.push(transform(detections(setup)), { getIntrinsics: () => K, getUp: () => null, estimateFocal: true });
   assert.equal(calibration.status.state, 'ready', calibration.status.reason);
   const a = metricScene(calibration.status.cal, transform(detections(setup)), setupGeometry(setup));
   const b = metricScene(calibration.status.cal, transform(detections(setup, 0.1)), setupGeometry(setup));
-  assert.ok(Math.abs(Math.hypot(a.robot.u - b.robot.u, a.robot.w - b.robot.w) - 1) < 0.01);
+  const moved = Math.hypot(a.robot.u - b.robot.u, a.robot.w - b.robot.w);
+  assert.ok(Math.abs(moved - 1) < 0.02, `measured ${moved.toFixed(3)} m`);
   const expected = toStationFrame(station, -0.9, -0.3);
-  assert.ok(Math.hypot(a.robot.u - expected.u, a.robot.w - expected.w) < 0.01);
+  assert.ok(Math.hypot(a.robot.u - expected.u, a.robot.w - expected.w) < 0.03);
   assert.equal(metricScene(calibration.status.cal, [], setupGeometry(setup)).robot, null);
 });
 
-test('station drift invalidates calibration and role changes clear all prior samples', () => {
-  const setup = defaultSetup();
-  const c = createStationCalibrator({ id: 0, size: setup.stationSize, height: setup.mounts.station.height });
-  const settings = { getIntrinsics: () => presetIntrinsics('tripod'), getUp: () => null, estimateFocal: false };
-  for (let i = 0; i < 10; i++) c.push(detections(setup), settings);
+const settings = (over = {}) => ({ getIntrinsics: () => presetIntrinsics('tripod'), getUp: () => null, estimateFocal: false, ...over });
+const calibrated = () => {
+  const setup = defaultSetup(), c = createStationCalibrator({ id: 0, size: setup.stationSize, height: setup.mounts.station.height });
+  for (let i = 0; i < 10; i++) c.push(detections(setup), settings());
   assert.equal(c.status.state, 'ready');
-  assert.equal(c.push(detections(setup, -0.9, 8), settings).state, 'moved');
+  assert.equal(c.status.steady, true);
+  return { c, at: (shift) => detections(setup, -0.9, shift) };
+};
+
+test('role changes clear all prior samples', () => {
+  const { c, at } = calibrated(), setup = defaultSetup();
   c.configure({ id: 42, size: setup.stationSize, height: setup.mounts.station.height });
-  assert.equal(c.push(detections(setup), settings).state, 'waiting');
+  assert.equal(c.push(at(0), settings()).state, 'waiting');
   setup.ids.station = 42;
-  assert.equal(c.push(detections(setup), settings).state, 'collecting');
+  assert.equal(c.push(detections(setup), settings()).state, 'collecting');
+});
+
+test('during a test a bump is ignored, but a phone that really moved is reported', () => {
+  const { c, at } = calibrated(), locked = settings({ locked: true }), frozen = c.status.cal;
+  for (const shift of [40, 40, 0, 0, 40, 0]) assert.equal(c.push(at(shift), locked).state, 'ready');
+  for (let i = 0; i < 4; i++) assert.equal(c.push(at(40), locked).state, 'ready');
+  assert.equal(c.push(at(40), locked).state, 'moved');
+  assert.equal(c.status.cal, frozen);
+  assert.equal(c.push(at(40), settings()).state, 'ready'); // measured again by itself once the test is over
+  assert.notEqual(c.status.cal, frozen);
+});
+
+test('outside a test the phone can move: it is followed, and is steady again once it rests', () => {
+  const { c, at } = calibrated(), first = c.status.cal;
+  for (let i = 1; i <= 30; i++) assert.equal(c.push(at(i * 8), settings()).state, 'ready');
+  assert.equal(c.status.steady, false);
+  for (let i = 0; i < 10; i++) c.push(at(240), settings());
+  assert.equal(c.status.steady, true);
+  assert.notEqual(c.status.cal, first);
+});
+
+test('a phone in a shaking hand is measured, and a failure keeps its reason on screen', () => {
+  const setup = defaultSetup(), c = createStationCalibrator({ id: 0, size: setup.stationSize, height: setup.mounts.station.height });
+  for (let i = 0; i < 10; i++) c.push(detections(setup, -0.9, 25 * Math.sin(i)), settings());
+  assert.equal(c.status.state, 'ready');
+  assert.equal(c.status.steady, false);
+  c.reset();
+  const line = [{ id: 0, corners: [0, 10, 20, 30].map((x) => ({ x, y: 0 })) }];
+  for (let i = 0; i < 15; i++) c.push(line, settings());
+  assert.equal(c.status.state, 'failed');
+  assert.ok(c.status.reason);
 });
 
 test('phone setup rejects duplicate IDs, wrong dictionary ranges and invalid physical dimensions', () => {

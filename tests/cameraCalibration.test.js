@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createPresetCamera, presetIntrinsics, projectWorldPoint, upInCamera, CAMERA_PRESETS } from './helpers/camera.js';
 import { MARKERS, MARKER_MOUNTS, INITIAL_POSES } from '../src/sim/simConfig.js';
 import { toStationFrame } from '../src/sim/world.js';
-import { calibrateFromMarker, measureMarker, focalFromHomography, homography, markerCornerModel, applyHomography } from '../src/vision/cameraCalibration.js';
+import { calibrateFromMarker, measureMarker, calibrateUnknownFocal, homography, markerCornerModel, applyHomography } from '../src/vision/cameraCalibration.js';
 
 const station = INITIAL_POSES.station;
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -56,17 +56,18 @@ for (const preset of Object.keys(CAMERA_PRESETS)) {
   });
 }
 
-test('focal length is estimated from an oblique view and refused for a face-on one', () => {
-  for (const preset of ['tripod', 'corner']) {
+test('unknown focal length: a 1 m drive measures 1 m ± 3 cm from every view, also from straight above', () => {
+  for (const preset of Object.keys(CAMERA_PRESETS)) {
     const camera = createPresetCamera(preset), K = presetIntrinsics(preset);
-    const H = homography(markerCornerModel(MARKERS.station.size), markerPixels(camera, 'station', station.x, station.y, station.heading));
-    const est = focalFromHomography(H, K.cx, K.cy, MARKERS.station.size);
-    assert.ok(est.ok, est.reason);
-    assert.ok(Math.abs(est.f / K.fx - 1) < 0.01, `${preset}: f ${est.f} vs ${K.fx}`);
+    for (const typical of [0.65, 0.75, 0.85]) {
+      const cal = calibrateUnknownFocal(markerPixels(camera, 'station', station.x, station.y, station.heading),
+        { markerSize: MARKERS.station.size, markerHeight: MARKER_MOUNTS.station.height, K: { ...K, fx: 1, fy: 1 }, upInCamera: upInCamera(camera) }, typical * 2 * K.cx);
+      assert.ok(cal.ok, `${preset}: ${cal.reason}`);
+      const at = (x) => measureMarker(cal, markerPixels(camera, 'robot', x, -0.3, 0), MARKER_MOUNTS.robot), a = at(-0.9), b = at(0.1);
+      const moved = Math.hypot(b.x - a.x, b.y - a.y);
+      assert.ok(Math.abs(moved - 1) < 0.03, `${preset}, typical ${typical}: measured ${moved.toFixed(3)} m`);
+    }
   }
-  const camera = createPresetCamera('overhead'), K = presetIntrinsics('overhead');
-  const H = homography(markerCornerModel(MARKERS.station.size), markerPixels(camera, 'station', 0, 0, 0));
-  assert.equal(focalFromHomography(H, K.cx, K.cy, MARKERS.station.size).ok, false);
 });
 
 test('integer detector corners: a 1 m drive measures 1 m ± 3 cm from every camera preset', () => {
